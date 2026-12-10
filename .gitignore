@@ -25,3 +25,7 @@ __pycache__/
 
 # Sample data
 sampledata/
+
+# Local project notes and Claude Code settings
+docs/
+.claude/settings.local.json
