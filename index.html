@@ -114,6 +114,11 @@
       overflow-wrap: anywhere;
       user-select: none;
     }
+    .target.exam { font-size: clamp(1rem, 5vw, 2rem); }
+    .target .pending { color: var(--muted); }
+    .target .correct { color: var(--success); }
+    .target .wrong { color: #fff; background: #dc2626; }
+    .target .current { color: var(--text); background: var(--focus); box-shadow: inset 0 -4px var(--accent); }
     label { display: block; margin-bottom: 8px; font-weight: 650; }
     input {
       width: 100%;
@@ -137,6 +142,16 @@
     }
     .feedback.success { color: var(--success); font-weight: 650; }
     .feedback.error { color: #d97706; }
+    .results { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 10px; }
+    .result {
+      padding: 12px 6px;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      background: var(--soft);
+      text-align: center;
+    }
+    .result strong { display: block; color: var(--success); font-size: clamp(1.1rem, 5vw, 1.5rem); white-space: nowrap; }
+    .result span { color: var(--muted); font-size: .8rem; }
     .actions {
       display: flex;
       flex-wrap: wrap;
@@ -209,6 +224,7 @@
 
     <div class="actions">
       <button class="secondary" id="resetButton" type="button">↻ Reset</button>
+      <button class="secondary" id="examButton" type="button">⏱ Exam</button>
       <button id="nextButton" type="button" disabled>Next exercise →</button>
     </div>
 
@@ -240,12 +256,106 @@
     const root = document.documentElement;
 
     let currentExercise = 0;
+    const examButton = document.getElementById("examButton");
+    let exam = null; // { text, start, done } while an exam is open
+
+    function shuffle(letters) {
+      for (let i = letters.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [letters[i], letters[j]] = [letters[j], letters[i]];
+      }
+      return letters;
+    }
+
+    // Four shuffles of the eight home-row keys, shown as groups of four.
+    function makeExamText() {
+      let letters = "";
+      for (let i = 0; i < 4; i++) letters += shuffle([..."asdfjkl;"]).join("");
+      return letters.match(/.{4}/g).join(" ");
+    }
+
+    // Colour what has been typed and mark the next character to type.
+    function highlightExam() {
+      const answer = input.value;
+      target.replaceChildren(...[...exam.text].map((character, i) => {
+        const span = document.createElement("span");
+        span.textContent = character;
+        span.className = i < answer.length
+          ? (answer[i] === character ? "correct" : "wrong")
+          : (i === answer.length ? "current" : "pending");
+        return span;
+      }));
+    }
+
+    function startExam(text) {
+      exam = { text, start: null, done: false };
+      input.value = "";
+      input.readOnly = false;
+      nextButton.disabled = true;
+      examButton.textContent = "✕ Exit exam";
+      target.classList.add("exam");
+      highlightExam();
+      count.textContent = "Exam";
+      document.getElementById("subtitle").textContent = "Speed exam · ASDF and JKL;";
+      progressFill.style.width = "0%";
+      feedback.textContent = "The timer starts with your first key.";
+      feedback.className = "feedback";
+      input.focus();
+    }
+
+    function updateExam() {
+      if (exam.done) return;
+      const answer = input.value;
+      highlightExam();
+      if (exam.start === null) {
+        if (!answer) return;
+        exam.start = performance.now();
+        feedback.textContent = "Timing…";
+      }
+      progressFill.style.width = `${Math.min(answer.length / exam.text.length, 1) * 100}%`;
+      if (answer.length < exam.text.length) return;
+
+      exam.done = true;
+      input.readOnly = true;
+      const seconds = Math.max((performance.now() - exam.start) / 1000, 1);
+      const correct = [...exam.text].filter((character, i) => answer[i] === character).length;
+      // One word is counted as five characters; only correct characters score.
+      const wpm = Math.round((correct / 5) / (seconds / 60));
+      const accuracy = Math.floor((correct / exam.text.length) * 100);
+      showResults([
+        ["Speed", `${wpm} WPM`],
+        ["Accuracy", `${accuracy}%`],
+        ["Time", `${seconds.toFixed(1)} s`]
+      ]);
+    }
+
+    function showResults(results) {
+      const grid = document.createElement("div");
+      grid.className = "results";
+      for (const [label, value] of results) {
+        const box = document.createElement("div");
+        box.className = "result";
+        const number = document.createElement("strong");
+        number.textContent = value;
+        const name = document.createElement("span");
+        name.textContent = label;
+        box.append(number, name);
+        grid.append(box);
+      }
+      feedback.replaceChildren(grid, "Press Reset for a new exam.");
+      feedback.className = "feedback";
+    }
 
     function setProgress(completed) {
       progressFill.style.width = `${(completed / exercises.length) * 100}%`;
     }
 
     function resetExercise() {
+      if (exam) {
+        // Every restart gets new letters.
+        startExam(makeExamText());
+        return;
+      }
       input.value = "";
       nextButton.disabled = true;
       setProgress(currentExercise);
@@ -277,6 +387,10 @@
     }
 
     input.addEventListener("input", () => {
+      if (exam) {
+        updateExam();
+        return;
+      }
       const answer = input.value;
       const expected = exercises[currentExercise];
       setProgress(currentExercise + (answer === expected ? 1 : 0));
@@ -298,15 +412,32 @@
     });
 
     resetButton.addEventListener("click", () => {
+      const inExam = exam !== null;
       resetExercise();
-      feedback.textContent = "Your answer has been reset. Try again!";
+      if (!inExam) feedback.textContent = "Your answer has been reset. Try again!";
     });
+
+    examButton.addEventListener("click", () => {
+      if (!exam) {
+        startExam(makeExamText());
+        return;
+      }
+      exam = null;
+      target.classList.remove("exam");
+      input.readOnly = false;
+      examButton.textContent = "⏱ Exam";
+      showExercise();
+    });
+
+    // Pasting would fake the exam result.
+    input.addEventListener("paste", (event) => { if (exam) event.preventDefault(); });
+    input.addEventListener("drop", (event) => { if (exam) event.preventDefault(); });
 
     document.addEventListener("keydown", (event) => {
       if (event.key === "Escape") {
         event.preventDefault();
         resetExercise();
-      } else if (event.key === "Enter" && !event.target.closest("button") &&
+      } else if (event.key === "Enter" && !exam && !event.target.closest("button") &&
           input.value === exercises[currentExercise]) {
         event.preventDefault();
         goToNextExercise();
