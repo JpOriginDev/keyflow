@@ -22,3 +22,6 @@ out/
 target/
 .gradle/
 __pycache__/
+
+# Sample data
+sampledata/
